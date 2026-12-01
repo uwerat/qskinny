@@ -154,6 +154,21 @@ bool QskInputGrabber::event( QEvent* event )
             doBlock = isBlocking( qskHoverPosition( ev ) );
             break;
         }
+        case QEvent::TouchBegin:
+        case QEvent::TouchUpdate:
+        case QEvent::TouchEnd:
+        case QEvent::TouchCancel:
+        {
+            const auto touchEvent = static_cast< QTouchEvent* >( event );
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+            for ( const auto& point : touchEvent->points() )
+                doBlock |= isBlocking( point.position() );
+#else
+            for ( const auto& point : touchEvent->touchPoints() )
+                doBlock |= isBlocking( point.pos() );
+#endif
+            break;
+        }
     }
 
     if ( doBlock )
