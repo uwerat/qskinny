@@ -256,11 +256,7 @@ bool QskGestureRecognizer::maybeGesture(
 
             const auto mouseEvent = static_cast< const QMouseEvent* >( event );
 
-            if ( mouseEvent->timestamp() > m_data->timestampProcessed )
-            {
-                m_data->timestampProcessed = mouseEvent->timestamp();
-            }
-            else
+            if ( mouseEvent->timestamp() <= m_data->timestampProcessed )
             {
                 /*
                     A  mouse event might appear several times:
@@ -285,7 +281,20 @@ bool QskGestureRecognizer::maybeGesture(
                     return false;
             }
 
-            return processMouseEvent( item, mouseEvent );
+            if ( !processMouseEvent( item, mouseEvent ) )
+            {
+                /*
+                    We did not take the press - f.e. because a recognizer of a
+                    child item is holding the mouse grab while being pending.
+                    When the press gets reposted later we have to look at it again.
+                 */
+                return false;
+            }
+
+            m_data->timestampProcessed = qMax( m_data->timestampProcessed,
+                static_cast< quint64 >( mouseEvent->timestamp() ) );
+
+            return true;
         }
         case QEvent::MouseMove:
         case QEvent::MouseButtonRelease:
