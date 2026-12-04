@@ -121,7 +121,7 @@ namespace
 
             const int eventType = event->type();
 
-            if ( eventType == QEvent::MouseButtonPress )
+            if ( eventType == QEvent::MouseButtonPress || eventType == QEvent::TouchBegin )
             {
                 if ( auto popup = static_cast< QskPopup* >( parentItem() ) )
                 {
