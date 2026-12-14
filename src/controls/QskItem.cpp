@@ -40,6 +40,19 @@ QSK_QT_PRIVATE_END
 
 #include <unordered_set>
 
+static inline void qskSendEventTo( QObject* object, QEvent::Type type )
+{
+    QEvent event( type );
+    QCoreApplication::sendEvent( object, &event );
+}
+
+static inline void qskApplyUpdateFlags(
+    QskItem::UpdateFlags flags, QskItem* item )
+{
+    auto d = static_cast< QskItemPrivate* >( QskItemPrivate::get( item ) );
+    d->applyUpdateFlags( flags );
+}
+
 static inline void qskFilterWindow( QQuickWindow* window )
 {
     if ( window == nullptr )
@@ -85,30 +98,22 @@ namespace
             const auto flags = QskSetup::updateFlags();
 
             for ( auto item : m_items )
-            {
-                auto d = static_cast< QskItemPrivate* >( QskItemPrivate::get( item ) );
-                d->applyUpdateFlags( flags );
-            }
+                qskApplyUpdateFlags( flags, item );
         }
 
         void updateSkin()
         {
-            auto items = m_items;
-
             QEvent event( QEvent::StyleChange );
 
-            for ( auto item : items )
+            for ( auto item : m_items )
             {
-                if ( item )
-                {
-                    event.setAccepted( true );
-                    QCoreApplication::sendEvent( item, &event );
-                }
+                event.setAccepted( true );
+                QCoreApplication::sendEvent( item, &event );
             }
         }
 
       private:
-        QHash< QPointer< QskItem > > m_items;
+        std::unordered_set< QskItem* > m_items;
     };
 }
 
@@ -941,9 +946,7 @@ void QskItem::itemChange( QQuickItem::ItemChange change,
         }
         case QQuickItem::ItemEnabledHasChanged:
         {
-            QEvent event( QEvent::EnabledChange );
-            QCoreApplication::sendEvent( object, &event );
-
+            qskSendEventTo( this, QEvent::EnabledChange );
             break;
         }
         case QQuickItem::ItemVisibleHasChanged:
