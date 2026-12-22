@@ -18,6 +18,7 @@ class QskPopup;
 class QQuickWindow;
 class QQuickItem;
 
+class QInputEvent;
 class QMouseEvent;
 class QWheelEvent;
 class QHoverEvent;
@@ -207,6 +208,7 @@ QSK_EXPORT int qskFocusChainIncrement( const QEvent* );
 QSK_EXPORT QPointF qskMouseScenePosition( const QMouseEvent* );
 QSK_EXPORT QPointF qskMousePosition( const QMouseEvent* );
 QSK_EXPORT QPointF qskHoverPosition( const QHoverEvent* );
+QSK_EXPORT QPointF qskInputPosition( const QInputEvent* );
 
 #ifndef QT_NO_WHEELEVENT
 

@@ -644,3 +644,44 @@ bool qskIsMouseGrabber( const QQuickItem* item )
 
     return false;
 }
+
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+
+bool qskGrabTouch( QQuickItem* item, const QPointerEvent* event )
+{
+    if ( item == nullptr || item->window() == nullptr || event == nullptr )
+        return false;
+
+    QList< int > pointIds;
+    pointIds.reserve( event->pointCount() );
+
+    for ( const auto& point : event->points() )
+    {
+        const auto grabber = qobject_cast< const QQuickItem* >(
+            event->exclusiveGrabber( point ) );
+
+        if ( grabber && ( grabber != item ) && grabber->keepTouchGrab() )
+        {
+            // we respect this
+            return false;
+        }
+
+        pointIds += point.id();
+    }
+
+    item->setKeepTouchGrab( true );
+    item->grabTouchPoints( pointIds );
+
+    return true;
+}
+
+void qskUngrabTouch( QQuickItem* item )
+{
+    if ( item )
+    {
+        item->setKeepTouchGrab( false );
+        item->ungrabTouchPoints();
+    }
+}
+
+#endif

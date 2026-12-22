@@ -68,6 +68,33 @@ QPointF qskMouseScenePosition( const QMouseEvent* event )
 #endif
 }
 
+QPointF qskInputPosition( const QInputEvent* event )
+{
+    switch ( static_cast< int >( event->type() ) )
+    {
+        case QEvent::TouchBegin:
+        case QEvent::TouchUpdate:
+        case QEvent::TouchEnd:
+        {
+            const auto touchEvent = static_cast< const QTouchEvent* >( event );
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+            const auto& points = touchEvent->points();
+            if ( !points.isEmpty() )
+                return points.first().scenePosition();
+#else
+            const auto& points = touchEvent->touchPoints();
+            if ( !points.isEmpty() )
+                return points.first().scenePos();
+#endif
+            return QPointF();
+        }
+        default:
+        {
+            return qskMouseScenePosition( static_cast< const QMouseEvent* >( event ) );
+        }
+    }
+}
+
 QPointF qskHoverPosition( const QHoverEvent* event )
 {
 #if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )

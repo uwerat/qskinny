@@ -19,16 +19,23 @@
     QSK_QT_PRIVATE_END
 #endif
 
-static QMouseEvent* qskClonedMouseEvent( const QMouseEvent* event )
+static QInputEvent* qskClonedInputEvent( const QInputEvent* event )
 {
-    QMouseEvent* clonedEvent;
-
 #if QT_VERSION < QT_VERSION_CHECK( 6, 0, 0 )
-    clonedEvent = QQuickWindowPrivate::cloneMouseEvent(
-        const_cast< QMouseEvent* >( event ), nullptr );
+    const auto type = event->type();
+
+    if ( type != QEvent::MouseButtonPress && type != QEvent::MouseMove
+        && type != QEvent::MouseButtonRelease )
+    {
+        return nullptr; // never reached: only mouse events are buffered on Qt5
+    }
+
+    auto clonedEvent = QQuickWindowPrivate::cloneMouseEvent(
+        static_cast< QMouseEvent* >( const_cast< QInputEvent* >( event ) ), nullptr );
 #else
-    clonedEvent = event->clone();
+    auto clonedEvent = event->clone();
 #endif
+
     clonedEvent->setAccepted( false );
 
     return clonedEvent;
@@ -72,7 +79,7 @@ class QskGestureRecognizer::PrivateData
     QPointer< QQuickItem > watchedItem = nullptr;
     QPointer< QQuickItem > targetItem = nullptr;
 
-    QVector< QMouseEvent* > pendingEvents;
+    QVector< QInputEvent* > pendingEvents;
 
     quint64 timestampStarted = 0;
     quint64 timestampProcessed = 0;
@@ -85,6 +92,10 @@ class QskGestureRecognizer::PrivateData
     unsigned char state = QskGestureRecognizer::Idle;
     bool rejectOnTimeout = true;
     bool expired = false;
+
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+    bool watchedItemAcceptedTouch = false;
+#endif
 };
 
 QskGestureRecognizer::QskGestureRecognizer( QObject* parent )
@@ -103,13 +114,34 @@ void QskGestureRecognizer::setWatchedItem( QQuickItem* item )
     if ( m_data->watchedItem )
     {
         m_data->watchedItem->removeEventFilter( this );
+
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+        m_data->watchedItem->setAcceptTouchEvents( m_data->watchedItemAcceptedTouch );
+#endif
+
         reset();
     }
 
     m_data->watchedItem = item;
 
     if ( m_data->watchedItem )
+    {
         m_data->watchedItem->installEventFilter( this );
+
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+        /*
+            In Qt6 an item only receives QTouchEvents when it explicitly accepts
+            them - otherwise touch is synthesized to mouse ( see
+            QQuickDeliveryAgentPrivate::deliverMatchingPointsToItem ). As the
+            recognizer needs the raw touch stream while holding a touch grab - and
+            we can't know whether an item further down the delivery is interested
+            in touch - we always opt in here, restoring the previous setting once
+            the item is no longer watched.
+         */
+        m_data->watchedItemAcceptedTouch = m_data->watchedItem->acceptTouchEvents();
+        m_data->watchedItem->setAcceptTouchEvents( true );
+#endif
+    }
 
     /*
         // doing those here: ???
@@ -236,10 +268,17 @@ bool QskGestureRecognizer::maybeGesture(
     switch( static_cast< int >( event->type() ) )
     {
         case QEvent::UngrabMouse:
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+        case QEvent::TouchCancel:
+#endif
         {
             if ( m_data->state != Idle )
             {
-                // someone took our grab away, we have to give up
+                /*
+                    Our mouse grab was taken away ( UngrabMouse ) or the touch
+                    sequence got cancelled ( TouchCancel ) - either way we have
+                    to give up.
+                 */
                 reset();
                 return true;
             }
@@ -247,6 +286,9 @@ bool QskGestureRecognizer::maybeGesture(
             return false;
         }
         case QEvent::MouseButtonPress:
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+        case QEvent::TouchBegin:
+#endif
         {
             if ( state() != Idle )
             {
@@ -254,16 +296,16 @@ bool QskGestureRecognizer::maybeGesture(
                 return false;
             }
 
-            const auto mouseEvent = static_cast< const QMouseEvent* >( event );
+            const auto inputEvent = static_cast< const QInputEvent* >( event );
 
-            if ( mouseEvent->timestamp() > m_data->timestampProcessed )
+            if ( inputEvent->timestamp() > m_data->timestampProcessed )
             {
-                m_data->timestampProcessed = mouseEvent->timestamp();
+                m_data->timestampProcessed = inputEvent->timestamp();
             }
             else
             {
                 /*
-                    A  mouse event might appear several times:
+                    An event might appear several times:
 
                         - we ran into a timeout and reposted the events
 
@@ -285,31 +327,41 @@ bool QskGestureRecognizer::maybeGesture(
                     return false;
             }
 
-            return processMouseEvent( item, mouseEvent );
+            return processInputEvent( item, inputEvent );
         }
         case QEvent::MouseMove:
         case QEvent::MouseButtonRelease:
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+        case QEvent::TouchUpdate:
+        case QEvent::TouchEnd:
+#endif
         {
             if ( state() <= Idle )
                 return false;
 
-            const auto mouseEvent = static_cast< const QMouseEvent* >( event );
-            return processMouseEvent( item, mouseEvent );
+            const auto inputEvent = static_cast< const QInputEvent* >( event );
+            return processInputEvent( item, inputEvent );
         }
     }
 
     return false;
 }
 
-bool QskGestureRecognizer::processMouseEvent(
-    const QQuickItem* item, const QMouseEvent* event )
+bool QskGestureRecognizer::processInputEvent(
+    const QQuickItem* item, const QInputEvent* event )
 {
     auto& watchedItem = m_data->watchedItem;
 
-    const auto pos = watchedItem->mapFromScene( qskMouseScenePosition( event ) );
+    const auto type = static_cast< int >( event->type() );
+
+    const auto pos = watchedItem->mapFromScene( qskInputPosition( event ) );
     const auto timestamp = event->timestamp();
 
-    if ( event->type() == QEvent::MouseButtonPress )
+    if ( type == QEvent::MouseButtonPress
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+        || type == QEvent::TouchBegin
+#endif
+        )
     {
         if ( !isAcceptedPos( pos ) )
             return false;
@@ -322,23 +374,40 @@ bool QskGestureRecognizer::processMouseEvent(
             return false;
         }
 
-        if ( !( m_data->effectiveMouseButtons() & event->button() ) )
-            return false;
-
         /*
-            We try to grab the mouse for watchedItem and indicate, that we want
-            to keep it. Then all mouse events should end up at watchedItem.
+            We try to grab the input for watchedItem and indicate, that we want
+            to keep it. Then all following events of the sequence should end up
+            at watchedItem.
          */
-        if ( !qskGrabMouse( watchedItem ) )
-            return false;
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+        if ( type == QEvent::TouchBegin )
+        {
+            /*
+                As watchedItem accepts touch events ( see setWatchedItem ) there
+                is no synthesized mouse shadow competing for the same QEventPoint.
+             */
+            if ( !qskGrabTouch( watchedItem, static_cast< const QTouchEvent* >( event ) ) )
+                return false;
+        }
+        else
+#endif
+        {
+            const auto mouseEvent = static_cast< const QMouseEvent* >( event );
+
+            if ( !( m_data->effectiveMouseButtons() & mouseEvent->button() ) )
+                return false;
+
+            if ( !qskGrabMouse( watchedItem ) )
+                return false;
+        }
 
         m_data->timestampStarted = timestamp;
 
         if ( m_data->timeout != 0 )
         {
             /*
-                We need to be able to replay the press in case we later find
-                out, that we don't want to handle the mouse event sequence,
+                We need to be able to replay the sequence in case we later find
+                out, that we don't want to handle it.
              */
 
             m_data->stopTimer( this );
@@ -358,19 +427,28 @@ bool QskGestureRecognizer::processMouseEvent(
         return false;
 
     if ( m_data->state == Pending )
-        m_data->pendingEvents += qskClonedMouseEvent( event );
+        m_data->pendingEvents += qskClonedInputEvent( event );
 
-    switch( static_cast< int >( event->type() ) )
+    switch ( type )
     {
         case QEvent::MouseButtonPress:
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+        case QEvent::TouchBegin:
+#endif
             processPress( pos, timestamp, item == nullptr );
             break;
 
         case QEvent::MouseMove:
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+        case QEvent::TouchUpdate:
+#endif
             processMove( pos, timestamp );
             break;
 
         case QEvent::MouseButtonRelease:
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+        case QEvent::TouchEnd:
+#endif
         {
             if ( m_data->state == Pending )
             {
@@ -430,11 +508,14 @@ void QskGestureRecognizer::reject()
     reset();
 
     /*
-        Not 100% sure if we should send or post the events
-
-        Posting the events adds an extra round trip but we avoid
-        recursive event handler calls, that might not be expected
-        from the implementation of a control.
+        Replaying synchronously ( sendEvent ), not posted: Qt removes a
+        released touch point from QPointingDevicePrivate::activePoints as
+        soon as QGuiApplicationPrivate::processTouchEvent has delivered the
+        event. A posted replay would run in a later event-loop pass, when
+        the point is already gone, and re-grabbing it would fail with
+        "point is not in activePoints". Sending replays the events while
+        the live sequence is still being processed and the points are
+        still active.
      */
 
     if ( !events.isEmpty() )
@@ -444,14 +525,11 @@ void QskGestureRecognizer::reject()
             if ( const auto window = watchedItem->window() )
             {
                 for ( auto event : events )
-                    QCoreApplication::postEvent( window, event );
+                    QCoreApplication::sendEvent( window, event );
             }
         }
 
-#if 0
-        // when using QCoreApplication::sendEvent above
         qDeleteAll( events );
-#endif
     }
 }
 
@@ -464,6 +542,10 @@ void QskGestureRecognizer::reset()
 {
     m_data->stopTimer( this );
     qskUngrabMouse( m_data->watchedItem );
+
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+    qskUngrabTouch( m_data->watchedItem );
+#endif
 
     qDeleteAll( m_data->pendingEvents );
     m_data->pendingEvents.clear();
