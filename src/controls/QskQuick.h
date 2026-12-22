@@ -19,6 +19,7 @@ class QSGTransformNode;
 class QSGRootNode;
 class QRectF;
 class QRhi;
+class QPointerEvent;
 
 template< typename T > class QList;
 
@@ -84,6 +85,11 @@ QSK_EXPORT void qskItemUpdateRecursive( QQuickItem* );
 QSK_EXPORT bool qskGrabMouse( QQuickItem* );
 QSK_EXPORT void qskUngrabMouse( QQuickItem* );
 QSK_EXPORT bool qskIsMouseGrabber( const QQuickItem* );
+
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 0, 0 )
+QSK_EXPORT bool qskGrabTouch( QQuickItem*, const QPointerEvent* );
+QSK_EXPORT void qskUngrabTouch( QQuickItem* );
+#endif
 
 inline void qskSetItemGeometry(
     QQuickItem* item, qreal x, qreal y, qreal width, qreal height )

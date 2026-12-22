@@ -14,7 +14,7 @@
 
 class QQuickItem;
 class QEvent;
-class QMouseEvent;
+class QInputEvent;
 
 class QSK_EXPORT QskGestureRecognizer : public QObject
 {
@@ -93,7 +93,7 @@ class QSK_EXPORT QskGestureRecognizer : public QObject
 
   private:
     bool maybeGesture( const QQuickItem*, const QEvent* );
-    bool processMouseEvent( const QQuickItem*, const QMouseEvent* );
+    bool processInputEvent( const QQuickItem*, const QInputEvent* );
 
     void setState( State );
     void reset();
